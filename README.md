@@ -10,27 +10,55 @@
 ### macOS
 
 ```bash
-# 1. Скачайте ag-unlock из релизов
-# 2. Разрешите запуск:
-xattr -d com.apple.quarantine ag-unlock
+# 1. Скачайте justgravity из релизов
+# 2. Разрешите запуск (одноразово):
+xattr -d com.apple.quarantine justgravity
 
-# 3. Примените патч:
-./ag-unlock
-
-# 4. (Опционально) Установите автозагрузку:
-./ag-unlock --install
+# 3. Установите (патч + автозагрузка + слежение):
+./justgravity --install
 ```
+
+**Перезапустите Antigravity** после установки.
+
+**При первом запуске macOS 13+ покажет диалог** — это защита от записи в `/Applications`:
+1. macOS спросит: *«justgravity» хочет управлять приложениями*
+2. Нажмите **«Разрешить»** (нужен пароль администратора)
+3. Готово — все последующие запуски без диалога
+
+> Если нажали «Отказать» — повторите команду.
+> Альтернатива: **Системные настройки → Конфиденциальность и безопасность → Управление приложениями** → добавьте Терминал.
 
 ### Windows
 
 ```bat
-:: 1. Скачайте ag-unlock.exe из релизов
-:: 2. Примените патч:
-ag-unlock.exe
-
-:: 3. (Опционально) Установите автозагрузку:
-ag-unlock.exe --install
+:: 1. Скачайте justgravity.exe из релизов
+:: 2. Установите (патч + автозагрузка + слежение):
+justgravity.exe --install
 ```
+
+**Перезапустите Antigravity** после установки.
+
+---
+
+## Если Antigravity установлен не по умолчанию (Windows)
+
+По умолчанию ищется:
+```
+%LOCALAPPDATA%\Antigravity\resources\bin\language_server.exe
+```
+
+Если `--check` показывает «не найден» — укажите путь вручную:
+
+```bat
+:: Одноразово:
+justgravity.exe --patch --path "C:\Путь\к\language_server.exe"
+
+:: Постоянно (переменная окружения):
+setx JUSTGRAVITY_PATH "C:\Путь\к\language_server.exe"
+justgravity.exe --check
+```
+
+> **macOS**: путь фиксирован (`/Applications/Antigravity.app/...`). `--path` тоже работает.
 
 ---
 
@@ -38,18 +66,18 @@ ag-unlock.exe --install
 
 | Команда | Описание |
 |---------|----------|
-| `ag-unlock` / `ag-unlock.exe` | Применить патч |
-| `ag-unlock --check` / `ag-unlock.exe --check` | Проверить, патчен ли файл |
-| `ag-unlock --restore` / `ag-unlock.exe --restore` | Откатить из резервной копии |
-| `ag-unlock --watch` / `ag-unlock.exe --watch` | Режим слежения (автопатч после обновлений) |
-| `ag-unlock --install` / `ag-unlock.exe --install` | Установить автозагрузку |
-| `ag-unlock --uninstall` / `ag-unlock.exe --uninstall` | Удалить автозагрузку |
-| `ag-unlock --status` / `ag-unlock.exe --status` | Состояние автозагрузки |
-| `ag-unlock --verbose` / `ag-unlock.exe --verbose` | Подробный вывод |
-| `ag-unlock --help` / `ag-unlock.exe --help` | Помощь |
+| `justgravity --install` | Установить автозагрузку (патч + watch + автозапуск) |
+| `justgravity --patch` | Применить патч (одноразово) |
+| `justgravity --check` | Проверить, патчен ли файл |
+| `justgravity --restore` | Откатить из резервной копии |
+| `justgravity --watch` | Режим слежения (автопатч после обновлений) |
+| `justgravity --uninstall` | Удалить автозагрузку |
+| `justgravity --status` | Состояние автозагрузки |
+| `justgravity --path ПУТЬ` | Указать путь к language_server |
+| `justgravity --verbose` | Подробный вывод |
+| `justgravity --help` | Помощь |
 
-> **macOS**: `ag-unlock`  
-> **Windows**: `ag-unlock.exe`
+> **Windows**: замените `justgravity` на `justgravity.exe`
 
 ---
 
@@ -58,6 +86,7 @@ ag-unlock.exe --install
 1. Находит бинарник `language_server`:
    - **macOS**: `/Applications/Antigravity.app/Contents/Resources/bin/language_server`
    - **Windows**: `%LOCALAPPDATA%\Antigravity\resources\bin\language_server.exe`
+   - или кастомный путь через `--path` / `JUSTGRAVITY_PATH`
 
 2. Заменяет все вхождения `ineligible` → `inexigible` (одинаковая длина, размер файла не меняется).
 
@@ -75,56 +104,43 @@ ag-unlock.exe --install
 
 ### macOS (LaunchAgent)
 
-`--install` создаёт `~/Library/LaunchAgents/com.user.agpatch.plist`:
-- Запускает `ag-unlock --watch` при входе в систему
+`--install` создаёт `~/Library/LaunchAgents/com.user.justgravity.plist`:
+- Запускает `justgravity --watch` при входе в систему
 - Автоматически перепатчивает после обновлений Antigravity
-- Логи: `~/.agpatch.log`, ошибки: `~/.agpatch.err.log`
+- Логи: `~/.justgravity.log`, ошибки: `~/.justgravity.err.log`
 
 ### Windows (Registry Run key)
 
 `--install` добавляет запись в `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`:
-- Запускает `ag-unlock.exe --watch` при входе в систему
+- Запускает `justgravity.exe --watch` при входе в систему
 - Автоматически перепатчивает после обновлений Antigravity
-- Логи: `~/.agpatch.log`, ошибки: `~/.agpatch.err.log`
+- Логи: `~/.justgravity.log`, ошибки: `~/.justgravity.err.log`
 
 Удалить автозагрузку:
 
 ```bash
 # macOS
-ag-unlock --uninstall
+justgravity --uninstall
 
 # Windows
-ag-unlock.exe --uninstall
+justgravity.exe --uninstall
 ```
 
 Проверить состояние:
 
 ```bash
 # macOS
-ag-unlock --status
+justgravity --status
 
 # Windows
-ag-unlock.exe --status
+justgravity.exe --status
 ```
 
 ---
 
 ## Важно
 
-### macOS
-- **macOS 13+** не даёт скрипту писать в `/Applications` напрямую (App Management).
-- Первый запуск — через `sudo` или диалог macOS (разрешите «Управление приложениями» для Терминала).
-- После патча **перезапустите Antigravity**.
-
-### Windows
-- Путь `%LOCALAPPDATA%\Antigravity\resources\bin\language_server.exe` может отличаться в зависимости от версии.
-- Если `--check` показывает «не найден» — проверьте фактический путь установки Antigravity.
-- После патча **перезапустите Antigravity**.
-
-### Общие
-- После обновления Antigravity (App Store / встроить) `language_server` перезаписывается.
-  Если установлена автозагрузка (`--install`) — патч применится автоматически.
-- Патч снимает **локальную** проверку. Если сервер Google ответит 400 «User location is not supported» — нужен прокси/DNS (отдельная задача).
+- Патч снимает **локальную** проверку. Если сервер Google ответит 400 «User location is not supported» — нужен **VPN** (отдельная задача).
 
 ---
 

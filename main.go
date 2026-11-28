@@ -1,19 +1,23 @@
-// antigravity-unlocker — локальный патч Antigravity для macOS.
+// justgravity — локальный патч Antigravity для macOS и Windows.
 // Заменяет ineligible → inexigible в language_server.
 //
-// Режимы:
+// Основной сценарий:
 //
-//	ag-unlock            — патч (идемпотентно)
-//	ag-unlock --check    — проверить, патчен ли
-//	ag-unlock --restore  — откатить из резервной копии
-//	ag-unlock --watch    — режим слежения (polling, 15с)
-//	ag-unlock --verbose  — подробный вывод
+//	justgravity --install  — установить автозагрузку (патч + watch + автозапуск)
 //
-// Автозагрузка (LaunchAgent):
+// Команды:
 //
-//	ag-unlock --install  — установить LaunchAgent (автозагрузка + watch)
-//	ag-unlock --uninstall — удалить LaunchAgent
-//	ag-unlock --status   — состояние LaunchAgent
+//	justgravity --patch    — патч (идемпотентно)
+//	justgravity --check    — проверить, патчен ли
+//	justgravity --restore  — откатить из резервной копии
+//	justgravity --watch    — режим слежения (polling, 15с)
+//	justgravity --verbose  — подробный вывод
+//
+// Автозагрузка:
+//
+//	justgravity --install   — установить автозагрузку (watch + автозапуск)
+//	justgravity --uninstall — удалить автозагрузку
+//	justgravity --status    — состояние автозагрузки
 package main
 
 import (
@@ -31,7 +35,7 @@ import (
 const (
 	backupName = "ag_language_server.orig"
 	pollSec    = 15
-	agentLabel = "com.user.agpatch"
+	agentLabel = "com.user.justgravity"
 )
 
 var (
@@ -43,6 +47,7 @@ var (
 	errPath    string
 	verbose    bool
 	isWindows  = false
+	customPath string
 )
 
 func init() {
@@ -55,8 +60,8 @@ func init() {
 		appPath = filepath.Join(home, "AppData", "Local", "Antigravity")
 		lsPath = filepath.Join(appPath, "resources", "bin", "language_server.exe")
 		// Логи в домашнем каталоге.
-		logPath = filepath.Join(home, ".agpatch.log")
-		errPath = filepath.Join(home, ".agpatch.err.log")
+		logPath = filepath.Join(home, ".justgravity.log")
+		errPath = filepath.Join(home, ".justgravity.err.log")
 	} else {
 		// macOS/Linux: /Applications/Antigravity.app/Contents/Resources/bin/language_server
 		appPath = "/Applications/Antigravity.app"
@@ -64,8 +69,13 @@ func init() {
 		// LaunchAgent (macOS) или systemd (Linux) — пока только macOS.
 		agentPath = filepath.Join(home, "Library", "LaunchAgents", agentLabel+".plist")
 		// Логи в домашнем каталоге.
-		logPath = filepath.Join(home, ".agpatch.log")
-		errPath = filepath.Join(home, ".agpatch.err.log")
+		logPath = filepath.Join(home, ".justgravity.log")
+		errPath = filepath.Join(home, ".justgravity.err.log")
+	}
+
+	// Кастомный путь (env JUSTGRAVITY_PATH > flag --path).
+	if p := os.Getenv("JUSTGRAVITY_PATH"); p != "" {
+		customPath = p
 	}
 }
 
@@ -181,9 +191,8 @@ func doPatch() error {
 	}
 
 	// Переподписываем application bundle (ad-hoc), иначе macOS SIGKILL.
-	// Делаем ВСЕГДА (даже если файл уже патчен), чтобы починить подпись после
-	// предыдущего патча без переподписи. Windows: подпись не требуется.
-	if !isWindows {
+	// Только если файл реально изменился. Windows: подпись не требуется.
+	if !isWindows && !alreadyPatched {
 		logf("📝 Переподписываю %s (ad-hoc)...", appPath)
 		if err := reSignApp(appPath); err != nil {
 			logf("⚠️  codesign: %v (Antigravity может не запуститься)", err)
@@ -332,7 +341,7 @@ const agentPlist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>Label</key><string>com.user.agpatch</string>
+	<key>Label</key><string>com.user.justgravity</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>__BIN_PATH__</string>
@@ -419,7 +428,7 @@ func doInstallWindows(self string) error {
 	logf("ℹ️  Добавляю в Registry Run key...")
 	regCmd := exec.Command("reg", "add",
 		"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-		"/v", "ag-unlock",
+		"/v", "justgravity",
 		"/t", "REG_SZ",
 		"/d", fmt.Sprintf("\"%s\" --watch --verbose", self),
 		"/f",
@@ -467,7 +476,7 @@ func doUninstallWindows() error {
 	logf("ℹ️  Удаляю из Registry Run key...")
 	regCmd := exec.Command("reg", "delete",
 		"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-		"/v", "ag-unlock",
+		"/v", "justgravity",
 		"/f",
 	)
 	out, err := regCmd.CombinedOutput()
@@ -510,7 +519,7 @@ func doStatusWindows() error {
 	// Проверяем, есть ли запись в Registry Run key.
 	regCmd := exec.Command("reg", "query",
 		"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-		"/v", "ag-unlock",
+		"/v", "justgravity",
 	)
 	out, err := regCmd.CombinedOutput()
 	if err != nil {
@@ -627,9 +636,11 @@ func copyFileToPath(src, dst string) error {
 func main() {
 	args := os.Args[1:]
 	verbose = false
-	mode := "patch"
-	for _, a := range args {
-		switch a {
+	mode := ""
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--patch":
+			mode = "patch"
 		case "--check":
 			mode = "check"
 		case "--restore":
@@ -644,10 +655,57 @@ func main() {
 			mode = "uninstall"
 		case "--status":
 			mode = "status"
+		case "--path":
+			if i+1 < len(args) {
+				i++
+				customPath = args[i]
+			} else {
+				logf("Ошибка: --path требует аргумент")
+				os.Exit(1)
+			}
 		case "--help", "-h":
 			printUsage()
 			return
+		default:
+			logf("Неизвестный флаг: %s (см. --help)", args[i])
+			os.Exit(1)
 		}
+	}
+
+	// Применяем кастомный путь.
+	if customPath != "" {
+		lsPath = customPath
+		// appPath — родитель каталога, содержащий bin/
+		// macOS: /Applications/Antigravity.app
+		// Windows: %LOCALAPPDATA%\Antigravity
+		// Для reSignApp нужно корневой .app (macOS) или каталог установки (Windows).
+		dir := filepath.Dir(lsPath) // .../bin
+		_ = dir
+		if !isWindows {
+			// macOS: поднимаемся до .app
+			// lsPath = /Applications/Antigravity.app/Contents/Resources/bin/language_server
+			// appPath = /Applications/Antigravity.app
+			parts := strings.Split(lsPath, string(filepath.Separator))
+			for j := len(parts) - 1; j >= 0; j-- {
+				if strings.HasSuffix(parts[j], ".app") {
+					appPath = filepath.Join(parts[:j+1]...)
+					break
+				}
+			}
+			if appPath == "" {
+				appPath = lsPath
+			}
+		} else {
+			// Windows: lsPath = %LOCALAPPDATA%\Antigravity\resources\bin\language_server.exe
+			// appPath = %LOCALAPPDATA%\Antigravity
+			appPath = filepath.Dir(filepath.Dir(filepath.Dir(lsPath)))
+		}
+		verbosef("ℹ️  Кастомный путь: %s", lsPath)
+	}
+
+	if mode == "" {
+		printUsage()
+		return
 	}
 
 	var err error
@@ -682,19 +740,23 @@ func printUsage() {
 	if isWindows {
 		autoStartType = "Registry Run key"
 	}
-	fmt.Printf(`ag-unlock — локальный патч Antigravity (%s)
+	fmt.Printf(`justgravity — локальный патч Antigravity (%s)
 
-Использование:
-  ag-unlock            Патч (ineligible → inexigible)
-  ag-unlock --check    Проверить состояние
-  ag-unlock --restore  Откат из резервной копии
-  ag-unlock --watch    Режим слежения (polling, 15с)
-  ag-unlock --verbose  Подробный вывод
+Основной сценарий:
+  justgravity --install   Установить автозагрузку (патч + watch + автозапуск)
+
+Команды:
+  justgravity --patch    Применить патч (ineligible → inexigible)
+  justgravity --check    Проверить состояние
+  justgravity --restore  Откат из резервной копии
+  justgravity --watch    Режим слежения (polling, 15с)
+  justgravity --verbose  Подробный вывод
+  justgravity --path ПУТЬ  Указать путь к language_server
 
 Автозагрузка (%s):
-  ag-unlock --install   Установить автозагрузку (watch + автозапуск)
-  ag-unlock --uninstall Удалить автозагрузку
-  ag-unlock --status    Состояние автозагрузки
+  justgravity --install   Установить автозагрузку (watch + автозапуск)
+  justgravity --uninstall Удалить автозагрузку
+  justgravity --status    Состояние автозагрузки
 
 Целевой файл: %s
 Резервная копия: %s
